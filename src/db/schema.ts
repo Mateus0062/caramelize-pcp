@@ -83,6 +83,27 @@ export const ordemProducao = pgTable("ordem_producao", {
   dataPrevista: dataHora("data_prevista").defaultNow(),
   dataCriacao: dataHora("data_criacao").defaultNow(),
   dataConclusao: dataHora("data_conclusao"),
+  dataInicio: dataHora("data_inicio"),
+  tempoFornoRealMin: integer("tempo_forno_real_min"),
+  quantidadePerdida: integer("quantidade_perdida"),
+});
+
+export const capacidadeForma = pgTable("capacidade_forma", {
+  formaId: integer("forma_id").primaryKey(),
+  capacidadeForno: integer("capacidade_forno").notNull(),
+  tempoFornoMin: integer("tempo_forno_min").notNull(),
+  capacidadeGeladeira: integer("capacidade_geladeira").notNull(),
+  tempoGeladeiraH: decimal("tempo_geladeira_h", 5, 1).notNull(),
+  validadeDias: integer("validade_dias").notNull(),
+  dataAtualizacao: dataHora("data_atualizacao").defaultNow(),
+});
+
+export const configPlanejamento = pgTable("config_planejamento", {
+  id: integer("id").primaryKey().default(1),
+  horasTrabalhoDia: decimal("horas_trabalho_dia", 4, 1).notNull().default(8),
+  minutosExtraFornada: integer("minutos_extra_fornada").notNull().default(15),
+  diasFolga: varchar("dias_folga", { length: 20 }).notNull().default(""),
+  dataAtualizacao: dataHora("data_atualizacao").defaultNow(),
 });
 
 export const pedido = pgTable("pedido", {

@@ -59,6 +59,10 @@ export function ProducaoView({
   const [saving, setSaving] = useState(false);
   const ordemDialogoRef = useDialogo<HTMLDivElement>(modalOpen, () => setModalOpen(false));
   const [busyOrderId, setBusyOrderId] = useState<number | null>(null);
+  const [concluindo, setConcluindo] = useState<OrdemProducaoComDetalhes | null>(null);
+  const [tempoReal, setTempoReal] = useState("");
+  const [perdidos, setPerdidos] = useState("");
+  const concluirDialogoRef = useDialogo<HTMLDivElement>(concluindo !== null, () => setConcluindo(null));
 
   const selectedReceita = useMemo(
     () => receitas.find((r) => String(r.id) === receitaId) ?? null,
@@ -137,7 +141,13 @@ export function ProducaoView({
     status: StatusOrdemProducao,
   ) => {
     if (busyOrderId !== null) return;
-    let permitirEstoqueNegativo = false;
+    if (status === "CONCLUIDA") {
+      // Abre o diálogo de conclusão, que também registra o que aconteceu de verdade.
+      setConcluindo(op);
+      setTempoReal("");
+      setPerdidos("");
+      return;
+    }
     if (status === "CANCELADA") {
       const ok = await confirmar({
         titulo: `Cancelar a OP #${op.id}`,
@@ -147,32 +157,20 @@ export function ProducaoView({
       });
       if (!ok) return;
     }
-    if (status === "CONCLUIDA") {
-      if (!op.estoqueSuficiente) {
-        const ok = await confirmar({
-          titulo: "Estoque insuficiente",
-          mensagem: `Há insumos com saldo abaixo do necessário para a OP #${op.id}. Concluir mesmo assim e dar baixa no estoque? O saldo desses insumos ficará negativo.`,
-          textoConfirmar: "Concluir mesmo assim",
-          perigo: true,
-        });
-        if (!ok) return;
-        permitirEstoqueNegativo = true;
-      } else {
-        const ok = await confirmar({
-          titulo: `Concluir a OP #${op.id}`,
-          mensagem: `${op.quantidadeUnidades}x ${op.formaNome}: todos os insumos serão baixados do estoque automaticamente.`,
-          textoConfirmar: "Concluir e baixar",
-        });
-        if (!ok) return;
-      }
-    }
+    await enviarStatus(op, status);
+  };
 
+  const enviarStatus = async (
+    op: OrdemProducaoComDetalhes,
+    status: StatusOrdemProducao,
+    extras: { permitirEstoqueNegativo?: boolean; tempoFornoRealMin?: number | null; quantidadePerdida?: number | null } = {},
+  ): Promise<boolean> => {
     setBusyOrderId(op.id);
     try {
       const res = await fetch(`/api/ordens/${op.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status, permitirEstoqueNegativo }),
+        body: JSON.stringify({ status, ...extras }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Erro ao atualizar ordem");
@@ -182,15 +180,34 @@ export function ProducaoView({
           : `Ordem agora está: ${STATUS_LABEL[status]}.`,
       );
       await onRefresh();
+      return true;
     } catch (err) {
       onToast(
         err instanceof Error ? err.message : "Erro ao atualizar status",
         "error",
       );
       await onRefresh();
+      return false;
     } finally {
       setBusyOrderId(null);
     }
+  };
+
+  const handleConcluir = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!concluindo) return;
+    const tempo = tempoReal.trim() ? Number(tempoReal) : null;
+    const perdas = perdidos.trim() ? Number(perdidos) : null;
+    if ((tempo != null && !(Number.isInteger(tempo) && tempo > 0)) || (perdas != null && !(Number.isInteger(perdas) && perdas >= 0))) {
+      onToast("Use números inteiros: minutos de forno e quantidade de pudins perdidos.", "error");
+      return;
+    }
+    const ok = await enviarStatus(concluindo, "CONCLUIDA", {
+      permitirEstoqueNegativo: !concluindo.estoqueSuficiente,
+      tempoFornoRealMin: tempo,
+      quantidadePerdida: perdas,
+    });
+    if (ok) setConcluindo(null);
   };
 
   const exportarListaDeCompras = () => {
@@ -326,6 +343,14 @@ export function ProducaoView({
                       {op.fatorEscala}× da receita base
                       {op.observacao ? ` · ${op.observacao}` : ""}
                     </p>
+                    {op.status === "CONCLUIDA" && (op.tempoFornoRealMin != null || op.quantidadePerdida != null) && (
+                      <p className="text-xs text-emerald-800 mt-1">
+                        Produção real:
+                        {op.tempoFornoRealMin != null && ` forno ${op.tempoFornoRealMin} min/fornada`}
+                        {op.tempoFornoRealMin != null && op.quantidadePerdida != null && " ·"}
+                        {op.quantidadePerdida != null && ` ${op.quantidadePerdida} perdido(s)`}
+                      </p>
+                    )}
                   </div>
 
                   {/* Ações */}
@@ -488,6 +513,100 @@ export function ProducaoView({
               </article>
             );
           })}
+        </div>
+      )}
+
+      {/* Modal Concluir Ordem (registra o que aconteceu de verdade) */}
+      {concluindo && (
+        <div className="fixed inset-0 z-50 bg-cacau/45 backdrop-blur-xs flex items-center justify-center p-4">
+          <div
+            ref={concluirDialogoRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="concluir-modal-titulo"
+            className="bg-creme-claro rounded-3xl border border-caramelo-200 max-w-md w-full p-6 shadow-2xl"
+          >
+            <div className="flex items-center justify-between pb-4 border-b border-caramelo-200/70">
+              <h3 id="concluir-modal-titulo" className="font-display text-2xl font-semibold text-cacau">
+                Concluir OP #{concluindo.id}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setConcluindo(null)}
+                className="p-1.5 rounded-xl text-cacau-suave hover:bg-caramelo-100 cursor-pointer"
+                aria-label="Fechar"
+              >
+                <X className="h-5 w-5" aria-hidden="true" />
+              </button>
+            </div>
+            <form onSubmit={handleConcluir} className="mt-4 space-y-4">
+              <p className="text-sm text-cacau-suave">
+                {concluindo.quantidadeUnidades}× {concluindo.formaNome} — {concluindo.receitaNome}. Os insumos serão baixados do estoque.
+              </p>
+              {!concluindo.estoqueSuficiente && (
+                <p className="text-xs rounded-xl bg-red-50 border border-red-200 text-red-800 px-3 py-2">
+                  <AlertTriangle className="h-3.5 w-3.5 inline mr-1 -mt-0.5" aria-hidden="true" />
+                  Há insumos com saldo abaixo do necessário. Ao concluir, o saldo deles ficará negativo.
+                </p>
+              )}
+              <div className="rounded-2xl bg-caramelo-50/90 border border-caramelo-200 p-4 space-y-3">
+                <p className="text-xs text-cacau-suave">
+                  <strong className="text-cacau">Como foi de verdade?</strong> Opcional — esses dados ensinam o sistema a planejar melhor.
+                </p>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="concluir-tempo" className="block text-[11px] font-semibold uppercase tracking-wider text-cacau-suave mb-1">
+                      Forno (min/fornada)
+                    </label>
+                    <input
+                      id="concluir-tempo"
+                      type="number"
+                      min="1"
+                      step="1"
+                      value={tempoReal}
+                      onChange={(e) => setTempoReal(e.target.value)}
+                      placeholder="Ex.: 70"
+                      className="w-full px-3 py-2 rounded-xl bg-creme border border-caramelo-200 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="concluir-perdas" className="block text-[11px] font-semibold uppercase tracking-wider text-cacau-suave mb-1">
+                      Pudins perdidos
+                    </label>
+                    <input
+                      id="concluir-perdas"
+                      type="number"
+                      min="0"
+                      max={concluindo.quantidadeUnidades}
+                      step="1"
+                      value={perdidos}
+                      onChange={(e) => setPerdidos(e.target.value)}
+                      placeholder="Ex.: 0"
+                      className="w-full px-3 py-2 rounded-xl bg-creme border border-caramelo-200 text-sm"
+                    />
+                  </div>
+                </div>
+              </div>
+              <div className="flex justify-end gap-2.5 pt-3 border-t border-caramelo-200/70">
+                <button
+                  type="button"
+                  onClick={() => setConcluindo(null)}
+                  className="px-4 py-2.5 rounded-xl border border-caramelo-200 text-sm font-semibold text-cacau hover:bg-caramelo-50 cursor-pointer"
+                >
+                  Voltar
+                </button>
+                <button
+                  type="submit"
+                  disabled={busyOrderId !== null}
+                  className={`px-5 py-2.5 rounded-xl text-sm font-semibold text-white disabled:opacity-60 cursor-pointer ${
+                    concluindo.estoqueSuficiente ? "bg-emerald-600 hover:bg-emerald-700" : "bg-red-700 hover:bg-red-800"
+                  }`}
+                >
+                  {busyOrderId !== null ? "Concluindo..." : concluindo.estoqueSuficiente ? "Concluir e baixar" : "Concluir mesmo assim"}
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
 

@@ -336,6 +336,9 @@ export function createSeedData(): LocalDbSchema {
         dataPrevista: now,
         dataCriacao: yesterday,
         dataConclusao: null,
+        dataInicio: null,
+        tempoFornoRealMin: null,
+        quantidadePerdida: null,
       },
       {
         id: 2,
@@ -349,6 +352,9 @@ export function createSeedData(): LocalDbSchema {
         dataPrevista: now,
         dataCriacao: now,
         dataConclusao: null,
+        dataInicio: null,
+        tempoFornoRealMin: null,
+        quantidadePerdida: null,
       },
     ],
   };

@@ -116,6 +116,37 @@ export interface OrdemProducao {
   dataPrevista: string;
   dataCriacao: string;
   dataConclusao: string | null;
+  /** Quando a ordem passou para "Em produção" (dado real, para aprendizado futuro). */
+  dataInicio: string | null;
+  /** Tempo real de forno por fornada, informado ao concluir. */
+  tempoFornoRealMin: number | null;
+  /** Pudins perdidos (rachados, não desenformaram…), informado ao concluir. */
+  quantidadePerdida: number | null;
+}
+
+export interface ConfigPlanejamento {
+  horasTrabalhoDia: number;
+  minutosExtraFornada: number;
+  /** Dias da semana sem produção (0 = domingo … 6 = sábado). */
+  diasFolga: number[];
+}
+
+export interface CapacidadeForma {
+  formaId: number;
+  /** Unidades desta forma que cabem numa fornada. */
+  capacidadeForno: number;
+  tempoFornoMin: number;
+  /** Unidades desta forma que cabem na geladeira (se ela tivesse só esse tamanho). */
+  capacidadeGeladeira: number;
+  /** Tempo mínimo de geladeira antes de entregar. */
+  tempoGeladeiraH: number;
+  /** Máximo de dias entre produzir e entregar. */
+  validadeDias: number;
+}
+
+export interface DadosPlanejamento {
+  config: ConfigPlanejamento;
+  capacidades: CapacidadeForma[];
 }
 
 export interface NecessidadeInsumo {

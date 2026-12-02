@@ -13,12 +13,14 @@ import { DashboardView } from "@/components/DashboardView";
 import { EstoqueFormasView } from "@/components/EstoqueFormasView";
 import { InsumosView } from "@/components/InsumosView";
 import { PedidosView } from "@/components/PedidosView";
+import { PlanejamentoView } from "@/components/PlanejamentoView";
 import { pedidoPendente } from "@/lib/pedidos-engine";
 import { ProducaoView } from "@/components/ProducaoView";
 import { ReceitasView } from "@/components/ReceitasView";
 import { UsuariosView } from "@/components/UsuariosView";
 import type {
   Categoria,
+  DadosPlanejamento,
   DashboardResumo,
   FormaComDetalhes,
   InsumoComDetalhes,
@@ -28,7 +30,7 @@ import type {
   ReceitaComDetalhes,
 } from "@/lib/types";
 
-const ABAS: ActiveTab[] = ["dashboard", "insumos", "receitas", "pedidos", "producao", "estoque", "usuarios"];
+const ABAS: ActiveTab[] = ["dashboard", "insumos", "receitas", "pedidos", "planejamento", "producao", "estoque", "usuarios"];
 
 /** Aba indicada em ?aba=... (ou o painel, se ausente/inválida). */
 function abaDaUrl(): ActiveTab {
@@ -57,6 +59,7 @@ export default function HomePage() {
   const [receitas, setReceitas] = useState<ReceitaComDetalhes[]>([]);
   const [ordens, setOrdens] = useState<OrdemProducaoComDetalhes[]>([]);
   const [pedidos, setPedidos] = useState<PedidoComDetalhes[]>([]);
+  const [planejamento, setPlanejamento] = useState<DadosPlanejamento | null>(null);
 
   const showToast = useCallback(
     (message: string, type: "success" | "error" = "success") => {
@@ -104,6 +107,7 @@ export default function HomePage() {
       setReceitas(data.receitas);
       setOrdens(data.ordens);
       setPedidos(data.pedidos);
+      setPlanejamento(data.planejamento ?? null);
       setError(null);
     } catch (err) {
       setError(
@@ -256,6 +260,16 @@ export default function HomePage() {
           onRefresh={loadAll}
           onToast={showToast}
           onNavigate={mudarAba}
+        />
+      )}
+      {activeTab === "planejamento" && planejamento && (
+        <PlanejamentoView
+          pedidos={pedidos}
+          receitas={receitas}
+          formas={formas}
+          planejamento={planejamento}
+          onRefresh={loadAll}
+          onToast={showToast}
         />
       )}
       {activeTab === "producao" && (

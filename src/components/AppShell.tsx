@@ -3,6 +3,7 @@
 import Image from "next/image";
 import {
   Boxes,
+  CalendarClock,
   ChefHat,
   ClipboardList,
   Database,
@@ -21,6 +22,7 @@ export type ActiveTab =
   | "insumos"
   | "receitas"
   | "pedidos"
+  | "planejamento"
   | "producao"
   | "estoque"
   | "usuarios";
@@ -74,6 +76,12 @@ const NAV_ITEMS: Array<{
     label: "Pedidos",
     subtitle: "Encomendas de clientes",
     icon: ShoppingBag,
+  },
+  {
+    id: "planejamento",
+    label: "Planejamento",
+    subtitle: "Agenda e capacidade",
+    icon: CalendarClock,
   },
   {
     id: "producao",

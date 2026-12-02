@@ -17,7 +17,10 @@ import {
 } from "./pcp-engine";
 import { hasDatabaseUrl } from "./pg";
 import type {
+  CapacidadeForma,
   Categoria,
+  ConfigPlanejamento,
+  DadosPlanejamento,
   DashboardResumo,
   Forma,
   FormaComDetalhes,
@@ -140,6 +143,35 @@ function mapOrdem(r: typeof t.ordemProducao.$inferSelect): OrdemProducao {
     dataPrevista: iso(r.dataPrevista),
     dataCriacao: iso(r.dataCriacao),
     dataConclusao: r.dataConclusao ? r.dataConclusao.toISOString() : null,
+    dataInicio: r.dataInicio ? r.dataInicio.toISOString() : null,
+    tempoFornoRealMin: r.tempoFornoRealMin ?? null,
+    quantidadePerdida: r.quantidadePerdida ?? null,
+  };
+}
+
+function mapCapacidade(r: typeof t.capacidadeForma.$inferSelect): CapacidadeForma {
+  return {
+    formaId: r.formaId,
+    capacidadeForno: r.capacidadeForno,
+    tempoFornoMin: r.tempoFornoMin,
+    capacidadeGeladeira: r.capacidadeGeladeira,
+    tempoGeladeiraH: r.tempoGeladeiraH,
+    validadeDias: r.validadeDias,
+  };
+}
+
+const CONFIG_PADRAO: ConfigPlanejamento = { horasTrabalhoDia: 8, minutosExtraFornada: 15, diasFolga: [] };
+
+function mapConfig(r: typeof t.configPlanejamento.$inferSelect | undefined): ConfigPlanejamento {
+  if (!r) return CONFIG_PADRAO;
+  return {
+    horasTrabalhoDia: r.horasTrabalhoDia,
+    minutosExtraFornada: r.minutosExtraFornada,
+    diasFolga: r.diasFolga
+      .split(",")
+      .filter((s) => s.trim() !== "")
+      .map(Number)
+      .filter((n) => Number.isInteger(n) && n >= 0 && n <= 6),
   };
 }
 
@@ -335,15 +367,17 @@ export interface PainelCompleto {
   receitas: ReceitaComDetalhes[];
   ordens: OrdemProducaoComDetalhes[];
   pedidos: PedidoComDetalhes[];
+  planejamento: DadosPlanejamento;
 }
 
 /** Tudo o que a tela principal precisa, numa única leitura do banco. */
 export async function getPainelCompleto(): Promise<PainelCompleto> {
-  const s = await loadSnapshot(MOVIMENTOS_POR_PAGINA);
+  const [s, planejamento] = await Promise.all([loadSnapshot(MOVIMENTOS_POR_PAGINA), getPlanejamento()]);
   const insumosDet = enriquecerInsumos(s.insumos, s.categorias, s.saldos);
   const movimentosDet = enriquecerMovimentos(s.movimentosRecentes, s.insumos);
   const det = detalhar(s);
   return {
+    planejamento,
     dashboard: montarDashboard(insumosDet, movimentosDet, det),
     categorias: ordenarCategorias(s.categorias),
     insumos: insumosDet,
@@ -753,10 +787,16 @@ export async function updateOrdemProducaoStatus(
   id: number,
   novoStatus: StatusOrdemProducao,
   permitirEstoqueNegativo = false,
+  /** O que aconteceu de verdade (opcional, só ao concluir). */
+  real: { tempoFornoRealMin?: number | null; quantidadePerdida?: number | null } = {},
 ): Promise<OrdemProducao> {
   const { ordensDet } = detalhar(await loadSnapshot());
   const ordem = ordensDet.find((o) => o.id === id);
   if (!ordem) throw new DomainError("Ordem de produção não encontrada.");
+
+  if (real.quantidadePerdida != null && real.quantidadePerdida > ordem.quantidadeUnidades) {
+    throw new DomainError("Os pudins perdidos não podem ser mais que a quantidade da ordem.");
+  }
 
   const statusLido = ordem.status;
   const erroTransicao = validarTransicaoStatus(statusLido, novoStatus);
@@ -777,8 +817,17 @@ export async function updateOrdemProducaoStatus(
       .update(t.ordemProducao)
       .set(
         concluir
-          ? { status: novoStatus, custoTotalEstimado: ordem.custoTotalEstimado, dataConclusao: new Date() }
-          : { status: novoStatus },
+          ? {
+              status: novoStatus,
+              custoTotalEstimado: ordem.custoTotalEstimado,
+              dataConclusao: new Date(),
+              tempoFornoRealMin: real.tempoFornoRealMin ?? null,
+              quantidadePerdida: real.quantidadePerdida ?? null,
+            }
+          : novoStatus === "EM_PRODUCAO"
+            ? // Guarda quando a produção começou de fato (a primeira vez).
+              { status: novoStatus, dataInicio: sql`COALESCE(${t.ordemProducao.dataInicio}, NOW())` }
+            : { status: novoStatus },
       )
       .where(and(eq(t.ordemProducao.id, id), eq(t.ordemProducao.status, statusLido)))
       .returning();
@@ -1040,4 +1089,44 @@ export async function gerarOrdensDePedidos(input: {
     return criadas;
   });
   return rows.map(mapOrdem);
+}
+
+// ============================================================================
+// PLANEJAMENTO DE CAPACIDADE
+// ============================================================================
+export async function getPlanejamento(): Promise<DadosPlanejamento> {
+  const db = await getDb();
+  const [cfg, caps] = await Promise.all([
+    db.select().from(t.configPlanejamento).where(eq(t.configPlanejamento.id, 1)),
+    db.select().from(t.capacidadeForma),
+  ]);
+  return { config: mapConfig(cfg[0]), capacidades: caps.map(mapCapacidade) };
+}
+
+/** Grava a jornada e a capacidade de cada forma (as formas fora da lista ficam sem capacidade). */
+export async function savePlanejamento(input: DadosPlanejamento): Promise<DadosPlanejamento> {
+  const db = await getDb();
+  const formaIds = [...new Set(input.capacidades.map((c) => c.formaId))];
+  if (formaIds.length !== input.capacidades.length) throw new DomainError("Forma repetida na capacidade.");
+  if (formaIds.length) {
+    const existentes = await db.select({ id: t.forma.id }).from(t.forma).where(inArray(t.forma.id, formaIds));
+    if (existentes.length !== formaIds.length) throw new DomainError("Uma das formas não existe mais.");
+  }
+  const valoresConfig = {
+    horasTrabalhoDia: input.config.horasTrabalhoDia,
+    minutosExtraFornada: input.config.minutosExtraFornada,
+    diasFolga: [...new Set(input.config.diasFolga)].sort().join(","),
+    dataAtualizacao: new Date(),
+  };
+  await db.transaction(async (tx) => {
+    await tx
+      .insert(t.configPlanejamento)
+      .values({ id: 1, ...valoresConfig })
+      .onConflictDoUpdate({ target: t.configPlanejamento.id, set: valoresConfig });
+    await tx.delete(t.capacidadeForma);
+    if (input.capacidades.length) {
+      await tx.insert(t.capacidadeForma).values(input.capacidades.map((c) => ({ ...c, dataAtualizacao: new Date() })));
+    }
+  });
+  return getPlanejamento();
 }

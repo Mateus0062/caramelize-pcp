@@ -173,6 +173,9 @@ describe("MRP da ordem de produção", () => {
       dataPrevista: agora,
       dataCriacao: agora,
       dataConclusao: agora,
+      dataInicio: null,
+      tempoFornoRealMin: null,
+      quantidadePerdida: null,
     };
     const [concluida, planejada, cancelada] = enriquecerOrdens(
       [base, { ...base, id: 2, status: "PLANEJADA" }, { ...base, id: 3, status: "CANCELADA" }],
