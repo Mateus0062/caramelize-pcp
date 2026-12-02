@@ -1,12 +1,13 @@
 import {
   boolean,
   integer,
+  jsonb,
   numeric,
   pgTable,
   timestamp,
   varchar,
 } from "drizzle-orm/pg-core";
-import type { StatusOrdemProducao, StatusPedido, TipoMovimento } from "../lib/types";
+import type { ArranjoForno, StatusOrdemProducao, StatusPedido, TipoMovimento } from "../lib/types";
 
 /**
  * Tabelas do banco para o Drizzle ORM (consultas tipadas).
@@ -90,8 +91,9 @@ export const ordemProducao = pgTable("ordem_producao", {
 
 export const capacidadeForma = pgTable("capacidade_forma", {
   formaId: integer("forma_id").primaryKey(),
-  capacidadeForno: integer("capacidade_forno").notNull(),
-  tempoFornoMin: integer("tempo_forno_min").notNull(),
+  usaForno: boolean("usa_forno").notNull().default(true),
+  capacidadeForno: integer("capacidade_forno"),
+  tempoFornoMin: integer("tempo_forno_min"),
   capacidadeGeladeira: integer("capacidade_geladeira").notNull(),
   tempoGeladeiraH: decimal("tempo_geladeira_h", 5, 1).notNull(),
   validadeDias: integer("validade_dias").notNull(),
@@ -103,6 +105,7 @@ export const configPlanejamento = pgTable("config_planejamento", {
   horasTrabalhoDia: decimal("horas_trabalho_dia", 4, 1).notNull().default(8),
   minutosExtraFornada: integer("minutos_extra_fornada").notNull().default(15),
   diasFolga: varchar("dias_folga", { length: 20 }).notNull().default(""),
+  arranjosForno: jsonb("arranjos_forno").$type<ArranjoForno[]>().notNull().default([]),
   dataAtualizacao: dataHora("data_atualizacao").defaultNow(),
 });
 

@@ -129,13 +129,22 @@ export interface ConfigPlanejamento {
   minutosExtraFornada: number;
   /** Dias da semana sem produção (0 = domingo … 6 = sábado). */
   diasFolga: number[];
+  /** Combinações de tamanhos que cabem juntas numa fornada (além de cada tamanho sozinho). */
+  arranjosForno: ArranjoForno[];
+}
+
+/** Uma combinação que cabe no forno, no máximo de cada tamanho (ex.: 1 médio + 7 minis). */
+export interface ArranjoForno {
+  itens: Array<{ formaId: number; quantidade: number }>;
 }
 
 export interface CapacidadeForma {
   formaId: number;
-  /** Unidades desta forma que cabem numa fornada. */
-  capacidadeForno: number;
-  tempoFornoMin: number;
+  /** Falso para o que não assa (ex.: geladinho): só ocupa a geladeira. */
+  usaForno: boolean;
+  /** Unidades desta forma que cabem numa fornada, sozinha (null se não vai ao forno). */
+  capacidadeForno: number | null;
+  tempoFornoMin: number | null;
   /** Unidades desta forma que cabem na geladeira (se ela tivesse só esse tamanho). */
   capacidadeGeladeira: number;
   /** Tempo mínimo de geladeira antes de entregar. */

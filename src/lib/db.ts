@@ -152,15 +152,16 @@ function mapOrdem(r: typeof t.ordemProducao.$inferSelect): OrdemProducao {
 function mapCapacidade(r: typeof t.capacidadeForma.$inferSelect): CapacidadeForma {
   return {
     formaId: r.formaId,
-    capacidadeForno: r.capacidadeForno,
-    tempoFornoMin: r.tempoFornoMin,
+    usaForno: r.usaForno,
+    capacidadeForno: r.usaForno ? r.capacidadeForno : null,
+    tempoFornoMin: r.usaForno ? r.tempoFornoMin : null,
     capacidadeGeladeira: r.capacidadeGeladeira,
     tempoGeladeiraH: r.tempoGeladeiraH,
     validadeDias: r.validadeDias,
   };
 }
 
-const CONFIG_PADRAO: ConfigPlanejamento = { horasTrabalhoDia: 8, minutosExtraFornada: 15, diasFolga: [] };
+const CONFIG_PADRAO: ConfigPlanejamento = { horasTrabalhoDia: 8, minutosExtraFornada: 15, diasFolga: [], arranjosForno: [] };
 
 function mapConfig(r: typeof t.configPlanejamento.$inferSelect | undefined): ConfigPlanejamento {
   if (!r) return CONFIG_PADRAO;
@@ -172,6 +173,7 @@ function mapConfig(r: typeof t.configPlanejamento.$inferSelect | undefined): Con
       .filter((s) => s.trim() !== "")
       .map(Number)
       .filter((n) => Number.isInteger(n) && n >= 0 && n <= 6),
+    arranjosForno: Array.isArray(r.arranjosForno) ? r.arranjosForno : [],
   };
 }
 
@@ -1112,7 +1114,29 @@ export async function savePlanejamento(input: DadosPlanejamento): Promise<DadosP
     const existentes = await db.select({ id: t.forma.id }).from(t.forma).where(inArray(t.forma.id, formaIds));
     if (existentes.length !== formaIds.length) throw new DomainError("Uma das formas não existe mais.");
   }
+  // Combinações do forno: só formas que vão ao forno nesta mesma gravação.
+  const assam = new Set(input.capacidades.filter((c) => c.usaForno).map((c) => c.formaId));
+  const arranjosForno = input.config.arranjosForno.map((a) => {
+    const itens = a.itens.filter((i) => i.quantidade > 0);
+    if (new Set(itens.map((i) => i.formaId)).size !== itens.length) {
+      throw new DomainError("Uma combinação do forno repete o mesmo tamanho.");
+    }
+    if (itens.length < 2) throw new DomainError("Cada combinação do forno precisa de pelo menos dois tamanhos.");
+    if (itens.some((i) => !assam.has(i.formaId))) {
+      throw new DomainError("Uma combinação do forno usa uma forma que não vai ao forno ou não tem capacidade cadastrada.");
+    }
+    return { itens: itens.map((i) => ({ formaId: i.formaId, quantidade: i.quantidade })) };
+  });
+  const capacidades = input.capacidades.map((c) => ({
+    ...c,
+    capacidadeForno: c.usaForno ? c.capacidadeForno : null,
+    tempoFornoMin: c.usaForno ? c.tempoFornoMin : null,
+  }));
+  if (capacidades.some((c) => c.usaForno && (!c.capacidadeForno || !c.tempoFornoMin))) {
+    throw new DomainError("Informe quantos cabem por fornada e o tempo de forno das formas que vão ao forno.");
+  }
   const valoresConfig = {
+    arranjosForno,
     horasTrabalhoDia: input.config.horasTrabalhoDia,
     minutosExtraFornada: input.config.minutosExtraFornada,
     diasFolga: [...new Set(input.config.diasFolga)].sort().join(","),
@@ -1124,8 +1148,8 @@ export async function savePlanejamento(input: DadosPlanejamento): Promise<DadosP
       .values({ id: 1, ...valoresConfig })
       .onConflictDoUpdate({ target: t.configPlanejamento.id, set: valoresConfig });
     await tx.delete(t.capacidadeForma);
-    if (input.capacidades.length) {
-      await tx.insert(t.capacidadeForma).values(input.capacidades.map((c) => ({ ...c, dataAtualizacao: new Date() })));
+    if (capacidades.length) {
+      await tx.insert(t.capacidadeForma).values(capacidades.map((c) => ({ ...c, dataAtualizacao: new Date() })));
     }
   });
   return getPlanejamento();

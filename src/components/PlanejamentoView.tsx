@@ -6,10 +6,12 @@ import {
   CheckCircle2,
   ChevronDown,
   FlaskConical,
+  Plus,
   Refrigerator,
   Save,
   Settings2,
   Flame,
+  Trash2,
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -22,6 +24,7 @@ import {
   type PlanoProducao,
 } from "@/lib/planejamento-engine";
 import type {
+  ArranjoForno,
   CapacidadeForma,
   DadosPlanejamento,
   FormaComDetalhes,
@@ -52,6 +55,7 @@ const CAMPOS_CAP: Array<{ campo: CampoCap; rotulo: string; dica: string }> = [
   { campo: "tempoGeladeiraH", rotulo: "Gelar no mínimo", dica: "horas" },
   { campo: "validadeDias", rotulo: "Validade", dica: "dias" },
 ];
+const CAMPOS_FORNO: CampoCap[] = ["capacidadeForno", "tempoFornoMin"];
 
 function diaExtenso(dia: string): string {
   const d = new Date(`${dia}T12:00:00.000Z`);
@@ -86,6 +90,9 @@ export function PlanejamentoView({ pedidos, receitas, formas, planejamento, onRe
   const [extraFornada, setExtraFornada] = useState("");
   const [folga, setFolga] = useState<number[]>([]);
   const [caps, setCaps] = useState<Record<number, Record<CampoCap, string>>>({});
+  const [vaiAoForno, setVaiAoForno] = useState<Record<number, boolean>>({});
+  /** Combinações do forno em edição: formaId → quantidade (texto). */
+  const [arranjos, setArranjos] = useState<Array<Record<number, string>>>([]);
   const [salvando, setSalvando] = useState(false);
 
   useEffect(() => {
@@ -94,18 +101,29 @@ export function PlanejamentoView({ pedidos, receitas, formas, planejamento, onRe
     setExtraFornada(String(c.minutosExtraFornada));
     setFolga(c.diasFolga);
     const mapa: Record<number, Record<CampoCap, string>> = {};
+    const forno: Record<number, boolean> = {};
     for (const f of formas) {
       const cap = planejamento.capacidades.find((x) => x.formaId === f.id);
+      forno[f.id] = cap ? cap.usaForno : true;
       mapa[f.id] = {
-        capacidadeForno: cap ? String(cap.capacidadeForno) : "",
-        tempoFornoMin: cap ? String(cap.tempoFornoMin) : "",
+        capacidadeForno: cap?.capacidadeForno != null ? String(cap.capacidadeForno) : "",
+        tempoFornoMin: cap?.tempoFornoMin != null ? String(cap.tempoFornoMin) : "",
         capacidadeGeladeira: cap ? String(cap.capacidadeGeladeira) : "",
         tempoGeladeiraH: cap ? String(cap.tempoGeladeiraH).replace(".", ",") : "",
         validadeDias: cap ? String(cap.validadeDias) : "",
       };
     }
     setCaps(mapa);
+    setVaiAoForno(forno);
+    setArranjos(
+      c.arranjosForno.map((a) => Object.fromEntries(a.itens.map((i) => [i.formaId, String(i.quantidade)]))),
+    );
   }, [planejamento, formas]);
+
+  // Formas que podem entrar numa combinação: vão ao forno e têm capacidade preenchida.
+  const formasDoForno = formas.filter(
+    (f) => vaiAoForno[f.id] !== false && (caps[f.id]?.capacidadeForno ?? "").trim() !== "",
+  );
 
   const salvarConfig = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -113,19 +131,45 @@ export function PlanejamentoView({ pedidos, receitas, formas, planejamento, onRe
     for (const f of formas) {
       const linha = caps[f.id];
       if (!linha) continue;
-      const preenchidos = CAMPOS_CAP.filter((c) => linha[c.campo].trim() !== "");
+      const usaForno = vaiAoForno[f.id] !== false;
+      const campos = CAMPOS_CAP.filter((c) => usaForno || !CAMPOS_FORNO.includes(c.campo));
+      const preenchidos = campos.filter((c) => linha[c.campo].trim() !== "");
       if (preenchidos.length === 0) continue;
-      if (preenchidos.length < CAMPOS_CAP.length) {
+      if (preenchidos.length < campos.length) {
         onToast(`Preencha todos os campos de "${f.nome}" (ou deixe a linha toda vazia).`, "error");
         return;
       }
-      const num = (c: CampoCap) => parseDecimal(linha[c]);
-      const valores = Object.fromEntries(CAMPOS_CAP.map((c) => [c.campo, num(c.campo)])) as Record<CampoCap, number>;
+      const valores = Object.fromEntries(campos.map((c) => [c.campo, parseDecimal(linha[c.campo])])) as Record<CampoCap, number>;
       if (Object.values(valores).some((v) => !Number.isFinite(v))) {
         onToast(`Há um número inválido em "${f.nome}".`, "error");
         return;
       }
-      capacidades.push({ formaId: f.id, ...valores });
+      capacidades.push({
+        formaId: f.id,
+        usaForno,
+        capacidadeForno: usaForno ? valores.capacidadeForno : null,
+        tempoFornoMin: usaForno ? valores.tempoFornoMin : null,
+        capacidadeGeladeira: valores.capacidadeGeladeira,
+        tempoGeladeiraH: valores.tempoGeladeiraH,
+        validadeDias: valores.validadeDias,
+      });
+    }
+    const idsForno = new Set(capacidades.filter((c) => c.usaForno).map((c) => c.formaId));
+    const arranjosForno: ArranjoForno[] = [];
+    for (const [i, a] of arranjos.entries()) {
+      const itens = Object.entries(a)
+        .map(([formaId, q]) => ({ formaId: Number(formaId), quantidade: Number(q || 0) }))
+        .filter((it) => idsForno.has(it.formaId) && it.quantidade > 0);
+      if (itens.some((it) => !Number.isInteger(it.quantidade))) {
+        onToast(`Combinação ${i + 1}: use números inteiros.`, "error");
+        return;
+      }
+      if (itens.length === 0) continue; // linha vazia: ignora
+      if (itens.length < 2) {
+        onToast(`Combinação ${i + 1}: informe pelo menos dois tamanhos (um tamanho sozinho já vem da tabela).`, "error");
+        return;
+      }
+      arranjosForno.push({ itens });
     }
     setSalvando(true);
     try {
@@ -137,6 +181,7 @@ export function PlanejamentoView({ pedidos, receitas, formas, planejamento, onRe
             horasTrabalhoDia: parseDecimal(horasDia),
             minutosExtraFornada: Number(extraFornada || 0),
             diasFolga: folga,
+            arranjosForno,
           },
           capacidades,
         }),
@@ -372,7 +417,7 @@ export function PlanejamentoView({ pedidos, receitas, formas, planejamento, onRe
             ))}
           </div>
           <p className="text-xs text-cacau-suave">
-            Fornadas de uma receita + um tamanho por vez. Cada fornada conta o tempo de forno + {planejamento.config.minutosExtraFornada} min de preparo/troca.
+            Cada fornada é de uma receita só, e pode misturar tamanhos conforme as combinações cadastradas. Ela leva o tempo do maior pudim + {planejamento.config.minutosExtraFornada} min de preparo/troca.
             A geladeira mostra quanto dela estará ocupada na noite daquele dia.
           </p>
         </section>
@@ -436,6 +481,7 @@ export function PlanejamentoView({ pedidos, receitas, formas, planejamento, onRe
                 <thead>
                   <tr className="text-left text-[11px] uppercase tracking-wider text-cacau-suave border-b border-caramelo-100">
                     <th className="py-2 pr-3">Forma</th>
+                    <th className="py-2 pr-2 font-semibold">Vai ao forno</th>
                     {CAMPOS_CAP.map((c) => (
                       <th key={c.campo} className="py-2 pr-2 font-semibold">
                         {c.rotulo} <span className="normal-case font-normal">({c.dica})</span>
@@ -447,27 +493,96 @@ export function PlanejamentoView({ pedidos, receitas, formas, planejamento, onRe
                   {formas.map((f) => (
                     <tr key={f.id}>
                       <td className="py-2 pr-3 font-medium text-cacau whitespace-nowrap">{f.nome}</td>
-                      {CAMPOS_CAP.map((c) => (
-                        <td key={c.campo} className="py-2 pr-2">
-                          <input
-                            aria-label={`${c.rotulo} (${c.dica}) — ${f.nome}`}
-                            inputMode="decimal"
-                            value={caps[f.id]?.[c.campo] ?? ""}
-                            onChange={(e) =>
-                              setCaps((prev) => ({ ...prev, [f.id]: { ...prev[f.id], [c.campo]: e.target.value } }))
-                            }
-                            className={inputCls + " w-24"}
-                          />
-                        </td>
-                      ))}
+                      <td className="py-2 pr-2 text-center">
+                        <input
+                          type="checkbox"
+                          aria-label={`${f.nome} vai ao forno`}
+                          checked={vaiAoForno[f.id] !== false}
+                          onChange={(e) => setVaiAoForno((prev) => ({ ...prev, [f.id]: e.target.checked }))}
+                          className="h-4 w-4 accent-caramelo-600 cursor-pointer"
+                        />
+                      </td>
+                      {CAMPOS_CAP.map((c) => {
+                        const semForno = vaiAoForno[f.id] === false && CAMPOS_FORNO.includes(c.campo);
+                        return (
+                          <td key={c.campo} className="py-2 pr-2">
+                            {semForno ? (
+                              <span className="text-xs text-cacau-suave">—</span>
+                            ) : (
+                              <input
+                                aria-label={`${c.rotulo} (${c.dica}) — ${f.nome}`}
+                                inputMode="decimal"
+                                value={caps[f.id]?.[c.campo] ?? ""}
+                                onChange={(e) =>
+                                  setCaps((prev) => ({ ...prev, [f.id]: { ...prev[f.id], [c.campo]: e.target.value } }))
+                                }
+                                className={inputCls + " w-24"}
+                              />
+                            )}
+                          </td>
+                        );
+                      })}
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
             <p className="text-[11px] text-cacau-suave">
-              * Quantos pudins daquele tamanho caberiam na geladeira se ela estivesse só com eles. Tempo mínimo de geladeira de até 24h = produzir na véspera; mais que isso, dois dias antes. Validade = quantos dias antes da entrega o pudim pode ser feito. Deixe a linha vazia para formas que ela não produz.
+              * Quantos pudins daquele tamanho caberiam na geladeira se ela estivesse só com eles. &quot;Por fornada&quot; = quantos cabem no forno com só esse tamanho. Tempo mínimo de geladeira de até 24h = produzir na véspera; mais que isso, dois dias antes. Validade = quantos dias antes da entrega o pudim pode ser feito. Deixe a linha vazia para formas que ela não produz; desmarque &quot;vai ao forno&quot; para o que só vai à geladeira (ex.: geladinho).
             </p>
+
+            <fieldset className="space-y-3">
+              <legend className="font-display text-lg font-semibold text-cacau">Fornadas mistas</legend>
+              <p className="text-[11px] text-cacau-suave -mt-1">
+                Combinações de tamanhos que cabem juntas no forno (máximo de cada um). Ex.: 1 médio + 7 minis. A fornada leva o tempo do maior.
+              </p>
+              {formasDoForno.length < 2 ? (
+                <p className="text-xs text-cacau-suave">Preencha &quot;Por fornada&quot; de pelo menos dois tamanhos que vão ao forno para montar combinações.</p>
+              ) : (
+                <>
+                  {arranjos.length > 0 && (
+                    <ul className="space-y-2">
+                      {arranjos.map((a, i) => (
+                        <li key={i} className="flex flex-wrap items-end gap-2 rounded-2xl bg-creme border border-caramelo-100 px-3 py-2">
+                          <span className="text-xs font-semibold text-cacau-suave self-center w-6">{i + 1}.</span>
+                          {formasDoForno.map((f) => (
+                            <label key={f.id} className="text-[11px] text-cacau-suave">
+                              <span className="block mb-0.5">{f.nome}</span>
+                              <input
+                                type="number"
+                                min="0"
+                                step="1"
+                                aria-label={`Combinação ${i + 1}: ${f.nome}`}
+                                value={a[f.id] ?? ""}
+                                onChange={(e) =>
+                                  setArranjos((prev) => prev.map((x, j) => (j === i ? { ...x, [f.id]: e.target.value } : x)))
+                                }
+                                className={inputCls + " w-20"}
+                              />
+                            </label>
+                          ))}
+                          <button
+                            type="button"
+                            aria-label={`Remover combinação ${i + 1}`}
+                            onClick={() => setArranjos((prev) => prev.filter((_, j) => j !== i))}
+                            className="ml-auto p-2 rounded-lg text-cacau-suave hover:text-red-700 hover:bg-red-50 cursor-pointer"
+                          >
+                            <Trash2 className="h-4 w-4" aria-hidden="true" />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setArranjos((prev) => [...prev, {}])}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-caramelo-200 text-xs font-semibold text-cacau hover:bg-caramelo-50 cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Adicionar combinação
+                  </button>
+                </>
+              )}
+            </fieldset>
             <div className="flex justify-end">
               <button
                 type="submit"
@@ -576,7 +691,7 @@ function DiaCard({ dia }: { dia: DiaPlano }) {
               <p className="text-sm font-semibold text-cacau">
                 {l.unidades}× {l.formaNome} — {l.receitaNome}
               </p>
-              <span className="text-xs text-cacau-suave shrink-0">{l.fornadas} fornada(s)</span>
+              {!l.vaiAoForno && <span className="text-xs text-cacau-suave shrink-0">só geladeira</span>}
             </div>
             <p className="text-[11px] text-cacau-suave mt-0.5">
               {l.pedidos.map((p, i) => (
@@ -589,6 +704,23 @@ function DiaCard({ dia }: { dia: DiaPlano }) {
           </li>
         ))}
       </ul>
+      {dia.fornadas.length > 0 && (
+        <div className="space-y-1">
+          <p className="text-[11px] uppercase tracking-wider text-cacau-suave font-semibold">
+            {dia.fornadas.length} fornada(s)
+          </p>
+          <ol className="space-y-0.5 text-xs text-cacau">
+            {dia.fornadas.map((f, i) => (
+              <li key={i} className="flex justify-between gap-2">
+                <span>
+                  {i + 1}. {f.receitaNome}: {f.itens.map((it) => `${it.unidades} ${it.formaNome}`).join(" + ")}
+                </span>
+                <span className="text-cacau-suave shrink-0">{horas(f.minutos)}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
     </article>
   );
 }

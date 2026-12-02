@@ -11,7 +11,8 @@
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "db:migrate": "node scripts/db-migrate.mjs",
-    "test:e2e": "node tests/e2e/seguranca.mjs && node tests/e2e/funcionamento.mjs"
+    "test:e2e": "node tests/e2e/seguranca.mjs && node tests/e2e/funcionamento.mjs",
+    "importar:planilha": "node scripts/importar-planilha.mjs"
   },
   "dependencies": {
     "@electric-sql/pglite": "0.5.16",

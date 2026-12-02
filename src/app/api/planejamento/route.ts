@@ -18,13 +18,29 @@ const schema = z.object({
       .max(24, "Um dia tem no máximo 24 horas"),
     minutosExtraFornada: inteiro(0, 600, "Minutos extras por fornada"),
     diasFolga: z.array(z.number().int().min(0).max(6)).max(7),
+    arranjosForno: z
+      .array(
+        z.object({
+          itens: z
+            .array(
+              z.object({
+                formaId: z.coerce.number().int().positive(),
+                quantidade: inteiro(0, 10_000, "Quantidade na combinação"),
+              }),
+            )
+            .max(20),
+        }),
+      )
+      .max(100, "Máximo de 100 combinações do forno")
+      .default([]),
   }),
   capacidades: z
     .array(
       z.object({
         formaId: z.coerce.number().int().positive(),
-        capacidadeForno: inteiro(1, 10_000, "Pudins por fornada"),
-        tempoFornoMin: inteiro(1, 1_440, "Tempo de forno"),
+        usaForno: z.boolean().default(true),
+        capacidadeForno: inteiro(1, 10_000, "Pudins por fornada").nullable().default(null),
+        tempoFornoMin: inteiro(1, 1_440, "Tempo de forno").nullable().default(null),
         capacidadeGeladeira: inteiro(1, 100_000, "Pudins na geladeira"),
         tempoGeladeiraH: z.coerce
           .number()

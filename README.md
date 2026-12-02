@@ -52,6 +52,15 @@ npm run db:migrate
 
 A estrutura fica em [`supabase/migrations/`](supabase/migrations/) (fonte da verdade) e em [`src/db/schema.ts`](src/db/schema.ts) (tipos do Drizzle). Para mudar uma tabela: crie `supabase/migrations/NNNN_descricao.sql` com o próximo número, ajuste `schema.ts` e rode `npm run db:migrate`. O banco local aplica sozinho ao iniciar.
 
+### Importar o histórico de vendas da planilha
+
+```bash
+npm run importar:planilha -- "C:\caminho\Planilha Caramelize - Entradas e Saidas.xlsx"            # só a prévia
+npm run importar:planilha -- "C:\caminho\Planilha Caramelize - Entradas e Saidas.xlsx" --aplicar  # grava
+```
+
+Cada venda de pudim/geladinho das abas dos meses vira um pedido **entregue** (mesmo cliente no mesmo dia = um pedido). A quantidade vem do nome ("2x Pudim Ana", "Festival (10)") ou é estimada pelo valor; vendas sem dia ficam no dia 15 do mês, marcadas como data aproximada. Rodar de novo não duplica. Grava no banco da `DATABASE_URL` ou, sem ela, no banco local (pare o `npm run dev` antes).
+
 ## Testes e qualidade
 
 ```bash

@@ -1,13 +1,16 @@
 import { pedidoPendente } from "./pedidos-engine";
-import type { CapacidadeForma, ConfigPlanejamento, PedidoComDetalhes } from "./types";
+import type { ArranjoForno, CapacidadeForma, ConfigPlanejamento, PedidoComDetalhes } from "./types";
 
 /**
  * Planejador de capacidade (sem banco, roda no servidor e no navegador).
  *
  * Responde: em que dia produzir cada pedido, quando começar e se cabe tudo,
  * respeitando:
- * - forno: cada fornada é de UMA receita + UM tamanho, leva o tempo de forno
- *   da forma + um tempo extra (preparo/troca), e o dia tem N horas de trabalho;
+ * - forno: cada fornada é de UMA receita, mas pode misturar tamanhos, desde
+ *   que caiba numa das combinações cadastradas (ex.: 1 médio + 7 minis) ou no
+ *   máximo de um tamanho sozinho. A fornada leva o tempo de forno do maior
+ *   item + um tempo extra (preparo/troca); o dia tem N horas de forno;
+ * - formas que não vão ao forno (ex.: geladinho) só ocupam a geladeira;
  * - geladeira: cada pudim ocupa 1/capacidade_geladeira da geladeira desde o
  *   dia em que é feito até o dia da entrega;
  * - tempo mínimo de geladeira: produzir pelo menos ⌈horas/24⌉ dia(s) antes
@@ -16,8 +19,9 @@ import type { CapacidadeForma, ConfigPlanejamento, PedidoComDetalhes } from "./t
  *
  * Estratégia: agenda de trás para frente (o mais perto possível da entrega,
  * para o pudim chegar fresco e a geladeira lotar menos), dia a dia. Em cada
- * dia, atende primeiro quem tem a janela de produção mais apertada.
- * Pedidos grandes podem ser divididos em vários dias.
+ * dia, atende primeiro quem tem a janela de produção mais apertada. Pedidos
+ * grandes podem ser divididos em vários dias. Pedidos simulados entram só
+ * depois, no espaço que sobrou.
  */
 
 export interface Demanda {
@@ -47,18 +51,27 @@ export interface LotePlano {
   receitaNome: string;
   formaNome: string;
   unidades: number;
-  fornadas: number;
-  minutos: number;
+  vaiAoForno: boolean;
   pedidos: Array<{ chave: string; pedidoId: number | null; clienteNome: string; unidades: number; entrega: string; simulada: boolean }>;
+}
+
+export interface FornadaPlano {
+  receitaId: number;
+  receitaNome: string;
+  itens: Array<{ formaId: number; formaNome: string; unidades: number }>;
+  /** Tempo de forno do maior item + minutos extras por fornada. */
+  minutos: number;
 }
 
 export interface DiaPlano {
   data: string;
   lotes: LotePlano[];
+  fornadas: FornadaPlano[];
   minutosUsados: number;
   minutosDisponiveis: number;
-  /** 0–1 (pode passar de 1 só por pudins já prontos que não estavam no plano). */
+  /** 0–1. */
   ocupacaoForno: number;
+  /** 0–1 (pode passar de 1 só por pudins já prontos que não estavam no plano). */
   ocupacaoGeladeira: number;
 }
 
@@ -117,6 +130,90 @@ export function antecedenciaDias(cap: CapacidadeForma): number {
 
 const EPS = 1e-9;
 
+/** A forma precisa de forno e tem capacidade/tempo de forno cadastrados. */
+function assa(cap: CapacidadeForma | undefined): cap is CapacidadeForma & { capacidadeForno: number; tempoFornoMin: number } {
+  return Boolean(cap?.usaForno && cap.capacidadeForno && cap.tempoFornoMin);
+}
+
+// ---------------------------------------------------------------------------
+// Fornadas: empacotar pudins de uma receita nas combinações que cabem no forno
+// ---------------------------------------------------------------------------
+export interface Fornada {
+  itens: Map<number, number>;
+  /** Só o tempo de forno do maior item (sem o extra por fornada). */
+  minutosForno: number;
+}
+
+/**
+ * Combinações possíveis: cada tamanho sozinho (capacidade por fornada) + as
+ * combinações mistas cadastradas que só usem formas que vão ao forno.
+ */
+export function combinacoesDoForno(
+  capacidades: CapacidadeForma[],
+  arranjos: ArranjoForno[],
+): Array<Map<number, number>> {
+  const capMap = new Map(capacidades.map((c) => [c.formaId, c]));
+  const lista: Array<Map<number, number>> = [];
+  for (const c of capacidades) {
+    if (assa(c)) lista.push(new Map([[c.formaId, c.capacidadeForno]]));
+  }
+  for (const a of arranjos) {
+    const itens = a.itens.filter((i) => i.quantidade > 0);
+    if (itens.length && itens.every((i) => assa(capMap.get(i.formaId)))) {
+      lista.push(new Map(itens.map((i) => [i.formaId, i.quantidade])));
+    }
+  }
+  return lista;
+}
+
+function compararLex(a: number[], b: number[]): number {
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] - b[i];
+  return 0;
+}
+
+/**
+ * Divide os pudins (de UMA receita) em fornadas. Guloso: a cada fornada,
+ * escolhe a combinação que leva mais dos itens mais demorados (os grandes
+ * primeiro) e completa com os menores — assim os minis "pegam carona" na
+ * fornada de um grande sem custar tempo a mais.
+ */
+export function montarFornadas(
+  contagem: Map<number, number>,
+  capacidades: CapacidadeForma[],
+  combinacoes: Array<Map<number, number>>,
+): Fornada[] {
+  const capMap = new Map(capacidades.map((c) => [c.formaId, c]));
+  const resto = new Map([...contagem].filter(([, n]) => n > 0));
+  const tempo = (formaId: number) => capMap.get(formaId)?.tempoFornoMin ?? 0;
+  const ordem = [...resto.keys()].sort((a, b) => tempo(b) - tempo(a) || a - b);
+  const fornadas: Fornada[] = [];
+
+  while (resto.size) {
+    let melhor: Map<number, number> | null = null;
+    let melhorChave: number[] = [];
+    for (const comb of combinacoes) {
+      const chave = ordem.map((f) => Math.min(comb.get(f) ?? 0, resto.get(f) ?? 0));
+      if (chave.every((v) => v === 0)) continue;
+      if (melhor === null || compararLex(chave, melhorChave) > 0) {
+        melhor = comb;
+        melhorChave = chave;
+      }
+    }
+    if (!melhor) break; // nenhuma combinação leva o que sobrou (não deveria acontecer)
+    const itens = new Map<number, number>();
+    ordem.forEach((f, i) => {
+      if (melhorChave[i] > 0) {
+        itens.set(f, melhorChave[i]);
+        const r = (resto.get(f) ?? 0) - melhorChave[i];
+        if (r > 0) resto.set(f, r);
+        else resto.delete(f);
+      }
+    });
+    fornadas.push({ itens, minutosForno: Math.max(...[...itens.keys()].map(tempo)) });
+  }
+  return fornadas;
+}
+
 // ---------------------------------------------------------------------------
 // Entrada a partir dos pedidos
 // ---------------------------------------------------------------------------
@@ -159,8 +256,11 @@ export function demandasDosPedidos(
 // Planejador
 // ---------------------------------------------------------------------------
 interface EstadoDia {
-  minutos: number;
   geladeira: number;
+  /** Pudins que vão ao forno, por receita → forma → unidades. */
+  forno: Map<number, Map<number, number>>;
+  /** Minutos de forno de cada receita (fornadas já montadas). */
+  minutosReceita: Map<number, number>;
   lotes: Map<string, LotePlano>;
 }
 
@@ -181,19 +281,24 @@ export function planejarProducao(entrada: {
   demandas: Demanda[];
   ocupacaoFixa?: OcupacaoFixa[];
 }): PlanoProducao {
-  const { hoje, config } = entrada;
-  const capMap = new Map(entrada.capacidades.map((c) => [c.formaId, c]));
+  const { hoje, config, capacidades } = entrada;
+  const capMap = new Map(capacidades.map((c) => [c.formaId, c]));
+  const combinacoes = combinacoesDoForno(capacidades, config.arranjosForno ?? []);
   const folga = new Set(config.diasFolga);
   const minutosDia = Math.max(0, Math.round(config.horasTrabalhoDia * 60));
+  const extra = config.minutosExtraFornada;
   const dias = new Map<string, EstadoDia>();
   const estado = (dia: string): EstadoDia => {
     let e = dias.get(dia);
     if (!e) {
-      e = { minutos: 0, geladeira: 0, lotes: new Map() };
+      e = { geladeira: 0, forno: new Map(), minutosReceita: new Map(), lotes: new Map() };
       dias.set(dia, e);
     }
     return e;
   };
+  const minutosDaReceita = (contagem: Map<number, number>) =>
+    montarFornadas(contagem, capacidades, combinacoes).reduce((s, f) => s + f.minutosForno + extra, 0);
+  const minutosUsados = (e: EstadoDia) => [...e.minutosReceita.values()].reduce((s, m) => s + m, 0);
 
   // Pudins já prontos ocupam a geladeira de hoje até a véspera da entrega.
   for (const o of entrada.ocupacaoFixa ?? []) {
@@ -222,7 +327,7 @@ export function planejarProducao(entrada: {
   for (const d of entrada.demandas) {
     if (d.unidades <= 0) continue;
     const cap = capMap.get(d.formaId);
-    if (!cap) {
+    if (!cap || (cap.usaForno && !assa(cap))) {
       recusar(d, d.unidades, "SEM_CAPACIDADE");
       continue;
     }
@@ -250,7 +355,7 @@ export function planejarProducao(entrada: {
         (t) => Boolean(t.d.simulada) === faseSimulada && t.restante > 0 && t.inicio <= dia && dia <= t.fim,
       );
       if (!disponiveis.length) continue;
-      if (folga.has(diaDaSemana(dia)) || minutosDia === 0) {
+      if (folga.has(diaDaSemana(dia))) {
         for (const t of disponiveis) t.bloqueioForno = true;
         continue;
       }
@@ -264,50 +369,66 @@ export function planejarProducao(entrada: {
       const e = estado(dia);
       for (const t of disponiveis) {
         const { cap, d } = t;
-        const chaveLote = `${d.receitaId}:${d.formaId}`;
-        const lote = e.lotes.get(chaveLote);
-        const jaNoLote = lote?.unidades ?? 0;
-        const porFornada = cap.tempoFornoMin + config.minutosExtraFornada;
-  
-        // Forno: vaga na última fornada aberta + fornadas novas que cabem no dia.
-        const vagaAberta = jaNoLote % cap.capacidadeForno === 0 ? 0 : cap.capacidadeForno - (jaNoLote % cap.capacidadeForno);
-        const fornadasLivres = Math.floor((minutosDia - e.minutos) / porFornada + EPS);
-        const maxForno = vagaAberta + Math.max(0, fornadasLivres) * cap.capacidadeForno;
-  
+
+        // Forno: maior quantidade que ainda cabe nas horas do dia (busca binária,
+        // remontando as fornadas da receita com os pudins a mais).
+        let maxForno = t.restante;
+        let minutosComK = (k: number) => k * 0; // forma sem forno: não gasta forno
+        if (cap.usaForno) {
+          const contagemAtual = e.forno.get(d.receitaId) ?? new Map<number, number>();
+          const outrasReceitas = minutosUsados(e) - (e.minutosReceita.get(d.receitaId) ?? 0);
+          minutosComK = (k: number) => {
+            const c = new Map(contagemAtual);
+            c.set(d.formaId, (c.get(d.formaId) ?? 0) + k);
+            return outrasReceitas + minutosDaReceita(c);
+          };
+          if (minutosComK(t.restante) > minutosDia) {
+            let lo = 0;
+            let hi = t.restante;
+            while (lo < hi) {
+              const meio = Math.ceil((lo + hi) / 2);
+              if (minutosComK(meio) <= minutosDia) lo = meio;
+              else hi = meio - 1;
+            }
+            maxForno = lo;
+          }
+        }
+
         // Geladeira: espaço livre em todas as noites até a entrega.
         let livreGeladeira = Infinity;
         for (let g = dia; g < d.entrega; g = somarDias(g, 1)) {
           livreGeladeira = Math.min(livreGeladeira, 1 - (dias.get(g)?.geladeira ?? 0));
         }
         const maxGeladeira = Math.max(0, Math.floor(livreGeladeira * cap.capacidadeGeladeira + EPS));
-  
+
         const k = Math.min(t.restante, maxForno, maxGeladeira);
         if (maxForno < t.restante) t.bloqueioForno = true;
         if (maxGeladeira < t.restante) t.bloqueioGeladeira = true;
         if (k <= 0) continue;
-  
-        const novasFornadas =
-          Math.ceil((jaNoLote + k) / cap.capacidadeForno) - Math.ceil(jaNoLote / cap.capacidadeForno);
-        e.minutos += novasFornadas * porFornada;
+
+        if (cap.usaForno) {
+          const contagem = e.forno.get(d.receitaId) ?? new Map<number, number>();
+          contagem.set(d.formaId, (contagem.get(d.formaId) ?? 0) + k);
+          e.forno.set(d.receitaId, contagem);
+          e.minutosReceita.set(d.receitaId, minutosDaReceita(contagem));
+        }
         for (let g = dia; g < d.entrega; g = somarDias(g, 1)) {
           estado(g).geladeira += k / cap.capacidadeGeladeira;
         }
-        const alvo =
-          lote ??
+        const chaveLote = `${d.receitaId}:${d.formaId}`;
+        const lote =
+          e.lotes.get(chaveLote) ??
           ({
             receitaId: d.receitaId,
             formaId: d.formaId,
             receitaNome: d.receitaNome,
             formaNome: d.formaNome,
             unidades: 0,
-            fornadas: 0,
-            minutos: 0,
+            vaiAoForno: cap.usaForno,
             pedidos: [],
           } satisfies LotePlano);
-        alvo.unidades += k;
-        alvo.fornadas = Math.ceil(alvo.unidades / cap.capacidadeForno);
-        alvo.minutos = alvo.fornadas * porFornada;
-        alvo.pedidos.push({
+        lote.unidades += k;
+        lote.pedidos.push({
           chave: d.chave,
           pedidoId: d.pedidoId,
           clienteNome: d.clienteNome,
@@ -315,7 +436,7 @@ export function planejarProducao(entrada: {
           entrega: d.entrega,
           simulada: Boolean(d.simulada),
         });
-        e.lotes.set(chaveLote, alvo);
+        e.lotes.set(chaveLote, lote);
         t.restante -= k;
       }
     }
@@ -331,16 +452,38 @@ export function planejarProducao(entrada: {
   const diasPlano: DiaPlano[] = [...dias.entries()]
     .filter(([, e]) => e.lotes.size > 0)
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([data, e]) => ({
-      data,
-      lotes: [...e.lotes.values()].sort(
-        (a, b) => a.formaNome.localeCompare(b.formaNome, "pt-BR") || a.receitaNome.localeCompare(b.receitaNome, "pt-BR"),
-      ),
-      minutosUsados: e.minutos,
-      minutosDisponiveis: minutosDia,
-      ocupacaoForno: minutosDia > 0 ? e.minutos / minutosDia : 0,
-      ocupacaoGeladeira: e.geladeira,
-    }));
+    .map(([data, e]) => {
+      const lotes = [...e.lotes.values()].sort(
+        (a, b) => a.receitaNome.localeCompare(b.receitaNome, "pt-BR") || a.formaNome.localeCompare(b.formaNome, "pt-BR"),
+      );
+      const nomeForma = new Map(lotes.map((l) => [l.formaId, l.formaNome]));
+      const nomeReceita = new Map(lotes.map((l) => [l.receitaId, l.receitaNome]));
+      const fornadas: FornadaPlano[] = [];
+      for (const [receitaId, contagem] of e.forno) {
+        for (const f of montarFornadas(contagem, capacidades, combinacoes)) {
+          fornadas.push({
+            receitaId,
+            receitaNome: nomeReceita.get(receitaId) ?? `Receita #${receitaId}`,
+            itens: [...f.itens].map(([formaId, unidades]) => ({
+              formaId,
+              formaNome: nomeForma.get(formaId) ?? `Forma #${formaId}`,
+              unidades,
+            })),
+            minutos: f.minutosForno + extra,
+          });
+        }
+      }
+      const usados = minutosUsados(e);
+      return {
+        data,
+        lotes,
+        fornadas,
+        minutosUsados: usados,
+        minutosDisponiveis: minutosDia,
+        ocupacaoForno: minutosDia > 0 ? usados / minutosDia : 0,
+        ocupacaoGeladeira: e.geladeira,
+      };
+    });
 
   let picoGeladeira: PlanoProducao["picoGeladeira"] = null;
   for (const [data, e] of dias) {
@@ -362,7 +505,7 @@ export function planejarProducao(entrada: {
     diaMaisCheio,
     picoGeladeira,
     totalUnidades: diasPlano.reduce((s, d) => s + d.lotes.reduce((x, l) => x + l.unidades, 0), 0),
-    totalFornadas: diasPlano.reduce((s, d) => s + d.lotes.reduce((x, l) => x + l.fornadas, 0), 0),
+    totalFornadas: diasPlano.reduce((s, d) => s + d.fornadas.length, 0),
     minutosTotais: diasPlano.reduce((s, d) => s + d.minutosUsados, 0),
   };
 }

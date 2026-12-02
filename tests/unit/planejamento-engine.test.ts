@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   antecedenciaDias,
   demandasDosPedidos,
+  montarFornadas,
   planejarProducao,
   somarDias,
   type Demanda,
@@ -13,6 +14,7 @@ const hoje = "2026-12-15"; // terça-feira
 // Pudim médio: 6 por fornada, 60 min de forno, 30 cabem na geladeira, gela 8h, dura 4 dias.
 const media: CapacidadeForma = {
   formaId: 2,
+  usaForno: true,
   capacidadeForno: 6,
   tempoFornoMin: 60,
   capacidadeGeladeira: 30,
@@ -21,6 +23,7 @@ const media: CapacidadeForma = {
 };
 const mini: CapacidadeForma = {
   formaId: 1,
+  usaForno: true,
   capacidadeForno: 20,
   tempoFornoMin: 40,
   capacidadeGeladeira: 120,
@@ -32,7 +35,7 @@ const mini: CapacidadeForma = {
 const geladeiraGrande: CapacidadeForma = { ...media, capacidadeGeladeira: 1000 };
 
 // 8h por dia, sem tempo extra: cabem 8 fornadas de pudim médio por dia.
-const config: ConfigPlanejamento = { horasTrabalhoDia: 8, minutosExtraFornada: 0, diasFolga: [] };
+const config: ConfigPlanejamento = { horasTrabalhoDia: 8, minutosExtraFornada: 0, diasFolga: [], arranjosForno: [] };
 
 let seq = 0;
 function demanda(unidades: number, entrega: string, extra: Partial<Demanda> = {}): Demanda {
@@ -71,7 +74,9 @@ describe("planejarProducao", () => {
     expect(plano.viavel).toBe(true);
     expect(plano.dias).toHaveLength(1);
     expect(plano.dias[0].data).toBe("2026-12-23");
-    expect(plano.dias[0].lotes[0]).toMatchObject({ unidades: 10, fornadas: 2, minutos: 120 });
+    expect(plano.dias[0].lotes[0]).toMatchObject({ unidades: 10 });
+    expect(plano.dias[0].fornadas.map((f) => f.minutos)).toEqual([60, 60]);
+    expect(plano.dias[0].minutosUsados).toBe(120);
     expect(plano.primeiroDia).toBe("2026-12-23");
   });
 
@@ -169,6 +174,123 @@ describe("planejarProducao", () => {
     expect(plano.viavel).toBe(true);
     const dia23 = plano.dias.find((d) => d.data === "2026-12-23")!;
     expect(dia23.lotes[0].pedidos.map((p) => p.chave)).toContain(a.chave);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Forno real da Caramelize: minis, médios e grandes podem dividir a fornada.
+// ---------------------------------------------------------------------------
+const MINI = 1;
+const MEDIO = 2;
+const GRANDE = 3;
+const real = (formaId: number, capacidadeForno: number, tempoFornoMin: number): CapacidadeForma => ({
+  formaId,
+  usaForno: true,
+  capacidadeForno,
+  tempoFornoMin,
+  capacidadeGeladeira: 1000,
+  tempoGeladeiraH: 8,
+  validadeDias: 4,
+});
+const capsReais = [real(MINI, 12, 90), real(MEDIO, 3, 120), real(GRANDE, 2, 150)];
+const arranjosReais = [
+  [[MEDIO, 1], [MINI, 7]],
+  [[MEDIO, 2], [MINI, 5]],
+  [[MEDIO, 3], [MINI, 2]],
+  [[GRANDE, 1], [MINI, 7]],
+  [[GRANDE, 2], [MINI, 2]],
+  [[MEDIO, 1], [GRANDE, 1], [MINI, 2]],
+].map((itens) => ({ itens: itens.map(([formaId, quantidade]) => ({ formaId, quantidade })) }));
+const combosReais = [
+  ...capsReais.map((c) => new Map([[c.formaId, c.capacidadeForno!]])),
+  ...arranjosReais.map((a) => new Map(a.itens.map((i) => [i.formaId, i.quantidade]))),
+];
+const resumo = (contagem: Array<[number, number]>) =>
+  montarFornadas(new Map(contagem), capsReais, combosReais).map((f) => ({
+    itens: Object.fromEntries(f.itens),
+    min: f.minutosForno,
+  }));
+
+describe("fornadas mistas (forno real)", () => {
+  it("minis pegam carona com os médios", () => {
+    // 3 médios + 20 minis → (3M + 2 minis) + 12 minis + 6 minis
+    expect(resumo([[MEDIO, 3], [MINI, 20]])).toEqual([
+      { itens: { [MEDIO]: 3, [MINI]: 2 }, min: 120 },
+      { itens: { [MINI]: 12 }, min: 90 },
+      { itens: { [MINI]: 6 }, min: 90 },
+    ]);
+  });
+
+  it("1 médio + 1 grande + 2 minis cabem juntos e levam o tempo do grande", () => {
+    expect(resumo([[MEDIO, 1], [GRANDE, 1], [MINI, 2]])).toEqual([
+      { itens: { [GRANDE]: 1, [MEDIO]: 1, [MINI]: 2 }, min: 150 },
+    ]);
+  });
+
+  it("3 grandes não cabem numa fornada", () => {
+    expect(resumo([[GRANDE, 3]]).map((f) => f.itens)).toEqual([{ [GRANDE]: 2 }, { [GRANDE]: 1 }]);
+  });
+
+  it("no plano, o dia soma o tempo de cada fornada (+ extra)", () => {
+    const plano = planejarProducao({
+      hoje,
+      config: { ...config, minutosExtraFornada: 10, arranjosForno: arranjosReais },
+      capacidades: capsReais,
+      demandas: [
+        demanda(1, "2026-12-24", { formaId: GRANDE, formaNome: "Grande" }),
+        demanda(7, "2026-12-24", { formaId: MINI, formaNome: "Mini" }),
+      ],
+    });
+    expect(plano.viavel).toBe(true);
+    expect(plano.totalFornadas).toBe(1);
+    expect(plano.dias[0].minutosUsados).toBe(160);
+    expect(plano.dias[0].fornadas[0].itens.map((i) => [i.formaNome, i.unidades])).toEqual([
+      ["Grande", 1],
+      ["Mini", 7],
+    ]);
+  });
+
+  it("combinação com forma que não vai ao forno é ignorada", () => {
+    const caps = [real(MINI, 12, 90), { ...real(MEDIO, 3, 120), usaForno: false, capacidadeForno: null, tempoFornoMin: null }];
+    const plano = planejarProducao({
+      hoje,
+      config: { ...config, arranjosForno: arranjosReais },
+      capacidades: caps,
+      demandas: [demanda(13, "2026-12-24", { formaId: MINI })],
+    });
+    expect(plano.totalFornadas).toBe(2);
+  });
+});
+
+describe("formas que não vão ao forno (geladinho)", () => {
+  const geladinho: CapacidadeForma = {
+    formaId: 7,
+    usaForno: false,
+    capacidadeForno: null,
+    tempoFornoMin: null,
+    capacidadeGeladeira: 50,
+    tempoGeladeiraH: 12,
+    validadeDias: 5,
+  };
+  it("só ocupa a geladeira: não gasta forno nem cria fornada", () => {
+    const plano = planejar([demanda(40, "2026-12-24", { formaId: 7, formaNome: "Geladinho" })], {}, [geladinho]);
+    expect(plano.viavel).toBe(true);
+    expect(plano.totalFornadas).toBe(0);
+    expect(plano.minutosTotais).toBe(0);
+    expect(plano.dias[0].lotes[0]).toMatchObject({ unidades: 40, vaiAoForno: false });
+  });
+  it("mesmo com o forno lotado, o geladinho cabe no dia", () => {
+    const plano = planejar(
+      [demanda(48, "2026-12-24"), demanda(10, "2026-12-24", { formaId: 7, formaNome: "Geladinho" })],
+      {},
+      [geladeiraGrande, geladinho],
+    );
+    expect(plano.viavel).toBe(true);
+    expect(plano.dias).toHaveLength(1);
+  });
+  it("a geladeira ainda limita o geladinho", () => {
+    const plano = planejar([demanda(60, "2026-12-24", { formaId: 7 })], {}, [geladinho]);
+    expect(plano.naoAgendados[0]).toMatchObject({ unidades: 10, motivo: "GELADEIRA" });
   });
 });
 
