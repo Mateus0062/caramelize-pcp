@@ -1,6 +1,7 @@
 import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { getDb, type Db, type Tx } from "../db/client";
 import * as t from "../db/schema";
+import { div, mul } from "./decimal";
 import { DomainError } from "./errors";
 import { formatQty, hojeISO } from "./format";
 import {
@@ -95,6 +96,28 @@ function mapInsumo(r: typeof t.insumo.$inferSelect): Insumo {
     dataAtualizacao: iso(r.dataAtualizacao),
     categoriaId: r.categoriaId,
     ativo: r.ativo,
+    precoEmbalagem: r.precoEmbalagem ?? null,
+    quantidadeEmbalagem: r.quantidadeEmbalagem ?? null,
+  };
+}
+
+/**
+ * Embalagem informada → o custo por unidade de medida vem dela
+ * (preço ÷ quantidade). Sem embalagem, vale o custo digitado.
+ */
+function precoDoInsumo(input: {
+  custoUnitario: number;
+  precoEmbalagem?: number | null;
+  quantidadeEmbalagem?: number | null;
+}) {
+  const temEmbalagem = input.precoEmbalagem != null && input.quantidadeEmbalagem != null;
+  if (temEmbalagem && !(input.quantidadeEmbalagem! > 0)) {
+    throw new DomainError("A quantidade na embalagem deve ser maior que zero.");
+  }
+  return {
+    custoUnitario: temEmbalagem ? div(input.precoEmbalagem!, input.quantidadeEmbalagem!, 4) : input.custoUnitario,
+    precoEmbalagem: temEmbalagem ? input.precoEmbalagem! : null,
+    quantidadeEmbalagem: temEmbalagem ? input.quantidadeEmbalagem! : null,
   };
 }
 
@@ -434,9 +457,12 @@ export async function createInsumo(input: {
   custoUnitario: number;
   categoriaId: number;
   estoqueInicial?: number;
+  precoEmbalagem?: number | null;
+  quantidadeEmbalagem?: number | null;
 }): Promise<Insumo> {
   const db = await getDb();
   await assertCategoriaExiste(db, input.categoriaId);
+  const preco = precoDoInsumo(input);
 
   // Insumo + estoque inicial na mesma transação: ou grava os dois, ou nenhum.
   const row = await db.transaction(async (tx) => {
@@ -446,7 +472,7 @@ export async function createInsumo(input: {
         nome: input.nome.trim(),
         unidadeMedida: input.unidadeMedida.trim(),
         estoqueMinimo: input.estoqueMinimo,
-        custoUnitario: input.custoUnitario,
+        ...preco,
         categoriaId: input.categoriaId,
         ativo: true,
       })
@@ -455,7 +481,7 @@ export async function createInsumo(input: {
       await tx.insert(t.movimentoEstoque).values({
         quantidade: input.estoqueInicial,
         tipo: "COMPRA",
-        custoUnitario: input.custoUnitario,
+        custoUnitario: preco.custoUnitario,
         observacao: "Estoque inicial no cadastro",
         insumoId: ins.id,
       });
@@ -473,6 +499,8 @@ export async function updateInsumo(
     estoqueMinimo: number;
     custoUnitario: number;
     categoriaId: number;
+    precoEmbalagem?: number | null;
+    quantidadeEmbalagem?: number | null;
   },
 ): Promise<Insumo> {
   const db = await getDb();
@@ -483,7 +511,7 @@ export async function updateInsumo(
       nome: input.nome.trim(),
       unidadeMedida: input.unidadeMedida.trim(),
       estoqueMinimo: input.estoqueMinimo,
-      custoUnitario: input.custoUnitario,
+      ...precoDoInsumo(input),
       categoriaId: input.categoriaId,
       dataAtualizacao: new Date(),
     })
@@ -602,7 +630,14 @@ export async function createMovimento(input: {
           : calcularCustoMedioPonderado(saldoAntes, ins.custoUnitario, input.quantidade, input.custoUnitario);
       await tx
         .update(t.insumo)
-        .set({ custoUnitario: novoCustoInsumo, dataAtualizacao: new Date() })
+        .set({
+          custoUnitario: novoCustoInsumo,
+          // Mantém o preço da embalagem coerente com o novo custo.
+          ...(ins.quantidadeEmbalagem != null
+            ? { precoEmbalagem: mul(novoCustoInsumo, ins.quantidadeEmbalagem, 2) }
+            : {}),
+          dataAtualizacao: new Date(),
+        })
         .where(eq(t.insumo.id, ins.id));
     }
 

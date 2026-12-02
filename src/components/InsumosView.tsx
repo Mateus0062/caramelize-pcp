@@ -2,7 +2,7 @@
 
 import {
   AlertTriangle,
-  Calculator,
+  Package,
   Edit3,
   FolderPlus,
   Plus,
@@ -47,9 +47,14 @@ export function InsumosView({
   const [estoqueMinimo, setEstoqueMinimo] = useState("");
   const [estoqueInicial, setEstoqueInicial] = useState("");
 
-  // Calculadora de preço por embalagem
+  // Embalagem: preço pago + quanto vem → preço por unidade de medida
   const [precoEmbalagem, setPrecoEmbalagem] = useState("");
   const [qtdEmbalagem, setQtdEmbalagem] = useState("");
+  const temEmbalagem = precoEmbalagem.trim() !== "" || qtdEmbalagem.trim() !== "";
+  const custoDaEmbalagem =
+    precoEmbalagem.trim() !== "" && parseDecimal(qtdEmbalagem) > 0
+      ? div(parseDecimal(precoEmbalagem), parseDecimal(qtdEmbalagem), 4)
+      : null;
 
   // Modal Categoria rápida
   const [catModalOpen, setCatModalOpen] = useState(false);
@@ -93,28 +98,26 @@ export function InsumosView({
     setCustoUnitario(String(ins.custoUnitario));
     setEstoqueMinimo(String(ins.estoqueMinimo));
     setEstoqueInicial("");
-    setPrecoEmbalagem("");
-    setQtdEmbalagem("");
+    setPrecoEmbalagem(ins.precoEmbalagem != null ? String(ins.precoEmbalagem) : "");
+    setQtdEmbalagem(ins.quantidadeEmbalagem != null ? String(ins.quantidadeEmbalagem) : "");
     setModalOpen(true);
-  };
-
-  const aplicarCalculadora = () => {
-    const preco = parseDecimal(precoEmbalagem);
-    const qtd = parseDecimal(qtdEmbalagem);
-    if (preco > 0 && qtd > 0) {
-      setCustoUnitario(String(div(preco, qtd, 4)));
-    }
   };
 
   const handleSaveInsumo = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (temEmbalagem && custoDaEmbalagem == null) {
+      onToast("Preencha o preço pago e a quantidade da embalagem (ou deixe os dois vazios).", "error");
+      return;
+    }
     setSaving(true);
     try {
       const payload = {
         nome,
         unidadeMedida,
         categoriaId: Number(categoriaId),
-        custoUnitario: parseDecimal(custoUnitario),
+        custoUnitario: custoDaEmbalagem ?? parseDecimal(custoUnitario),
+        precoEmbalagem: custoDaEmbalagem != null ? parseDecimal(precoEmbalagem) : null,
+        quantidadeEmbalagem: custoDaEmbalagem != null ? parseDecimal(qtdEmbalagem) : null,
         estoqueMinimo: parseDecimal(estoqueMinimo),
         ...(editing
           ? {}
@@ -303,7 +306,8 @@ export function InsumosView({
               <tr className="bg-caramelo-50/80 border-b border-caramelo-200/70 text-left text-xs uppercase tracking-wider text-cacau-suave">
                 <th className="py-3.5 px-5">Insumo</th>
                 <th className="py-3.5 px-4">Categoria</th>
-                <th className="py-3.5 px-4">Preço Unitário</th>
+                <th className="py-3.5 px-4">Preço Pago</th>
+                <th className="py-3.5 px-4">Preço por Unidade</th>
                 <th className="py-3.5 px-4">Saldo Atual</th>
                 <th className="py-3.5 px-4">Estoque Mín.</th>
                 <th className="py-3.5 px-4">Valor Estoque</th>
@@ -334,7 +338,25 @@ export function InsumosView({
                       {ins.categoriaNome}
                     </span>
                   </td>
-                  <td className="py-3.5 px-4 font-semibold text-cacau">
+                  <td className="py-3.5 px-4 font-semibold text-cacau whitespace-nowrap">
+                    {ins.precoEmbalagem != null && ins.quantidadeEmbalagem != null ? (
+                      <>
+                        {formatBRL(ins.precoEmbalagem)}
+                        <span className="block text-xs font-normal text-cacau-suave">
+                          embalagem de {formatQty(ins.quantidadeEmbalagem, ins.unidadeMedida)}
+                        </span>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => openEdit(ins)}
+                        className="text-xs font-normal text-caramelo-700 underline cursor-pointer"
+                      >
+                        Informar
+                      </button>
+                    )}
+                  </td>
+                  <td className="py-3.5 px-4 text-cacau whitespace-nowrap">
                     {formatUnitCost(ins.custoUnitario)}
                     <span className="text-xs font-normal text-cacau-suave">
                       {" "}
@@ -387,7 +409,7 @@ export function InsumosView({
               {filtered.length === 0 && (
                 <tr>
                   <td
-                    colSpan={7}
+                    colSpan={8}
                     className="py-10 text-center text-sm text-cacau-suave"
                   >
                     Nenhum insumo encontrado com os filtros selecionados.
@@ -479,43 +501,40 @@ export function InsumosView({
                 </div>
               </div>
 
-              {/* Calculadora auxiliar de preço por embalagem */}
+              {/* Preço da embalagem (como ela compra) */}
               <div className="rounded-2xl bg-caramelo-50/90 border border-caramelo-200/80 p-4">
                 <div className="flex items-center gap-2 text-caramelo-800 font-semibold text-xs uppercase tracking-wider">
-                  <Calculator className="h-4 w-4" aria-hidden="true" />
-                  Calculadora por Embalagem (opcional)
+                  <Package className="h-4 w-4" aria-hidden="true" />
+                  Preço pago na embalagem
                 </div>
                 <p className="text-xs text-cacau-suave mt-1">
-                  Ex.: paguei R$ 6,90 na caixinha de 395g → calcula automaticamente o preço por {unidadeMedida}.
+                  Ex.: paguei R$ 6,90 na caixinha de 395 g. O preço por {unidadeMedida} é calculado sozinho.
                 </p>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mt-3">
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    aria-label="Preço pago pela embalagem (R$)"
-                    value={precoEmbalagem}
-                    onChange={(e) => setPrecoEmbalagem(e.target.value)}
-                    placeholder="Preço pago (R$)"
-                    className="px-3 py-2 rounded-xl bg-creme-claro border border-caramelo-200 text-sm"
-                  />
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    aria-label={`Quantidade na embalagem (${unidadeMedida})`}
-                    value={qtdEmbalagem}
-                    onChange={(e) => setQtdEmbalagem(e.target.value)}
-                    placeholder={`Qtd (${unidadeMedida})`}
-                    className="px-3 py-2 rounded-xl bg-creme-claro border border-caramelo-200 text-sm"
-                  />
-                  <button
-                    type="button"
-                    onClick={aplicarCalculadora}
-                    className="px-3 py-2 rounded-xl bg-caramelo-600 text-creme-claro text-xs font-semibold hover:bg-caramelo-700 transition cursor-pointer"
-                  >
-                    Calcular Preço/{unidadeMedida}
-                  </button>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-3">
+                  <label className="text-xs text-cacau-suave">
+                    <span className="block mb-1">Preço pago (R$)</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={precoEmbalagem}
+                      onChange={(e) => setPrecoEmbalagem(e.target.value)}
+                      placeholder="Ex.: 6,90"
+                      className="w-full px-3 py-2 rounded-xl bg-creme-claro border border-caramelo-200 text-sm text-cacau"
+                    />
+                  </label>
+                  <label className="text-xs text-cacau-suave">
+                    <span className="block mb-1">Quanto vem na embalagem ({unidadeMedida})</span>
+                    <input
+                      type="number"
+                      step="0.001"
+                      min="0"
+                      value={qtdEmbalagem}
+                      onChange={(e) => setQtdEmbalagem(e.target.value)}
+                      placeholder="Ex.: 395"
+                      className="w-full px-3 py-2 rounded-xl bg-creme-claro border border-caramelo-200 text-sm text-cacau"
+                    />
+                  </label>
                 </div>
               </div>
 
@@ -530,11 +549,20 @@ export function InsumosView({
                     step="0.0001"
                     min="0"
                     required
-                    value={custoUnitario}
+                    readOnly={custoDaEmbalagem != null}
+                    value={custoDaEmbalagem != null ? String(custoDaEmbalagem) : custoUnitario}
                     onChange={(e) => setCustoUnitario(e.target.value)}
                     placeholder="Ex.: 0.0175"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-creme border border-caramelo-200 text-sm text-cacau focus:outline-none focus:border-caramelo-500"
+                    aria-describedby="insumo-preco-dica"
+                    className={`w-full px-3.5 py-2.5 rounded-xl border border-caramelo-200 text-sm text-cacau focus:outline-none focus:border-caramelo-500 ${
+                      custoDaEmbalagem != null ? "bg-caramelo-50 text-cacau-suave" : "bg-creme"
+                    }`}
                   />
+                  <p id="insumo-preco-dica" className="text-[11px] text-cacau-suave mt-1">
+                    {custoDaEmbalagem != null
+                      ? "Calculado a partir da embalagem."
+                      : "Ou preencha a embalagem acima para calcular."}
+                  </p>
                 </div>
                 <div>
                   <label htmlFor="insumo-estoque-minimo" className="block text-xs font-semibold uppercase tracking-wider text-cacau-suave mb-1.5">

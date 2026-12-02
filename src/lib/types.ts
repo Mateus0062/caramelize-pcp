@@ -25,6 +25,10 @@ export interface Insumo {
   dataAtualizacao: string;
   categoriaId: number;
   ativo: boolean;
+  /** Preço pago na embalagem (ex.: 6,90) — opcional. */
+  precoEmbalagem?: number | null;
+  /** Quanto vem na embalagem, na unidade de medida (ex.: 395 g) — opcional. */
+  quantidadeEmbalagem?: number | null;
 }
 
 export interface InsumoComDetalhes extends Insumo {

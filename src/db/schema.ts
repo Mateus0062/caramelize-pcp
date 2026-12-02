@@ -36,6 +36,8 @@ export const insumo = pgTable("insumo", {
   dataAtualizacao: dataHora("data_atualizacao").defaultNow(),
   categoriaId: integer("categoria_id").notNull(),
   ativo: boolean("ativo").notNull().default(true),
+  precoEmbalagem: decimal("preco_embalagem", 12, 2),
+  quantidadeEmbalagem: decimal("quantidade_embalagem", 12, 3),
 });
 
 export const movimentoEstoque = pgTable("movimento_estoque", {
