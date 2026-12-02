@@ -12,6 +12,8 @@ import { ConfirmProvider } from "@/components/ConfirmDialog";
 import { DashboardView } from "@/components/DashboardView";
 import { EstoqueFormasView } from "@/components/EstoqueFormasView";
 import { InsumosView } from "@/components/InsumosView";
+import { PedidosView } from "@/components/PedidosView";
+import { pedidoPendente } from "@/lib/pedidos-engine";
 import { ProducaoView } from "@/components/ProducaoView";
 import { ReceitasView } from "@/components/ReceitasView";
 import { UsuariosView } from "@/components/UsuariosView";
@@ -22,10 +24,11 @@ import type {
   InsumoComDetalhes,
   MovimentoComDetalhes,
   OrdemProducaoComDetalhes,
+  PedidoComDetalhes,
   ReceitaComDetalhes,
 } from "@/lib/types";
 
-const ABAS: ActiveTab[] = ["dashboard", "insumos", "receitas", "producao", "estoque", "usuarios"];
+const ABAS: ActiveTab[] = ["dashboard", "insumos", "receitas", "pedidos", "producao", "estoque", "usuarios"];
 
 /** Aba indicada em ?aba=... (ou o painel, se ausente/inválida). */
 function abaDaUrl(): ActiveTab {
@@ -53,6 +56,7 @@ export default function HomePage() {
   const [formas, setFormas] = useState<FormaComDetalhes[]>([]);
   const [receitas, setReceitas] = useState<ReceitaComDetalhes[]>([]);
   const [ordens, setOrdens] = useState<OrdemProducaoComDetalhes[]>([]);
+  const [pedidos, setPedidos] = useState<PedidoComDetalhes[]>([]);
 
   const showToast = useCallback(
     (message: string, type: "success" | "error" = "success") => {
@@ -84,6 +88,7 @@ export default function HomePage() {
         data?.formas,
         data?.receitas,
         data?.ordens,
+        data?.pedidos,
       ];
       if (!data?.dashboard || listas.some((l) => !Array.isArray(l))) {
         throw new Error("Resposta inesperada do servidor ao carregar os dados.");
@@ -98,6 +103,7 @@ export default function HomePage() {
       setFormas(data.formas);
       setReceitas(data.receitas);
       setOrdens(data.ordens);
+      setPedidos(data.pedidos);
       setError(null);
     } catch (err) {
       setError(
@@ -219,6 +225,7 @@ export default function HomePage() {
       storageMode={dashboard.storageMode}
       alertCount={dashboard.insumosAbaixoMinimo}
       activeOrdersCount={dashboard.ordensPlanejadas + dashboard.ordensEmProducao}
+      pendingPedidosCount={pedidos.filter((p) => pedidoPendente(p.status)).length}
       user={user}
       onLogout={handleLogout}
     >
@@ -239,6 +246,16 @@ export default function HomePage() {
           insumos={insumos}
           onRefresh={loadAll}
           onToast={showToast}
+        />
+      )}
+      {activeTab === "pedidos" && (
+        <PedidosView
+          pedidos={pedidos}
+          receitas={receitas}
+          formas={formas}
+          onRefresh={loadAll}
+          onToast={showToast}
+          onNavigate={mudarAba}
         />
       )}
       {activeTab === "producao" && (

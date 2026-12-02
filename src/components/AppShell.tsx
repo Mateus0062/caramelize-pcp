@@ -10,6 +10,7 @@ import {
   LogOut,
   Menu,
   Package,
+  ShoppingBag,
   Users,
   X,
 } from "lucide-react";
@@ -19,6 +20,7 @@ export type ActiveTab =
   | "dashboard"
   | "insumos"
   | "receitas"
+  | "pedidos"
   | "producao"
   | "estoque"
   | "usuarios";
@@ -36,6 +38,7 @@ interface AppShellProps {
   storageMode: "supabase" | "local";
   alertCount: number;
   activeOrdersCount: number;
+  pendingPedidosCount: number;
   user: AuthUserInfo | null;
   onLogout: () => void;
   children: React.ReactNode;
@@ -67,6 +70,12 @@ const NAV_ITEMS: Array<{
     icon: ChefHat,
   },
   {
+    id: "pedidos",
+    label: "Pedidos",
+    subtitle: "Encomendas de clientes",
+    icon: ShoppingBag,
+  },
+  {
     id: "producao",
     label: "Produção (PCP)",
     subtitle: "Ordens e MRP",
@@ -93,6 +102,7 @@ export function AppShell({
   storageMode,
   alertCount,
   activeOrdersCount,
+  pendingPedidosCount,
   user,
   onLogout,
   children,
@@ -211,7 +221,10 @@ export function AppShell({
                           {alertCount}
                         </span>
                       )}
-                      {item.id === "producao" && activeOrdersCount > 0 && (
+                      {item.id === "pedidos" && pendingPedidosCount > 0 && (
+                    <NavBadge active={active} count={pendingPedidosCount} />
+                  )}
+                  {item.id === "producao" && activeOrdersCount > 0 && (
                         <span
                           className={`px-2 py-0.5 text-xs font-bold rounded-full ${
                             active
@@ -299,6 +312,9 @@ export function AppShell({
                       {alertCount}
                     </span>
                   )}
+                  {item.id === "pedidos" && pendingPedidosCount > 0 && (
+                    <NavBadge active={active} count={pendingPedidosCount} />
+                  )}
                   {item.id === "producao" && activeOrdersCount > 0 && (
                     <span
                       className={`px-2 py-0.5 text-xs font-bold rounded-full ${
@@ -327,6 +343,18 @@ export function AppShell({
         {children}
       </main>
     </div>
+  );
+}
+
+function NavBadge({ active, count }: { active: boolean; count: number }) {
+  return (
+    <span
+      className={`px-2 py-0.5 text-xs font-bold rounded-full ${
+        active ? "bg-creme-claro text-caramelo-700" : "bg-amber-100 text-amber-900"
+      }`}
+    >
+      {count}
+    </span>
   );
 }
 

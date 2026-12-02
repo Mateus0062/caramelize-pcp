@@ -6,7 +6,7 @@ import {
   timestamp,
   varchar,
 } from "drizzle-orm/pg-core";
-import type { StatusOrdemProducao, TipoMovimento } from "../lib/types";
+import type { StatusOrdemProducao, StatusPedido, TipoMovimento } from "../lib/types";
 
 /**
  * Tabelas do banco para o Drizzle ORM (consultas tipadas).
@@ -83,6 +83,28 @@ export const ordemProducao = pgTable("ordem_producao", {
   dataPrevista: dataHora("data_prevista").defaultNow(),
   dataCriacao: dataHora("data_criacao").defaultNow(),
   dataConclusao: dataHora("data_conclusao"),
+});
+
+export const pedido = pgTable("pedido", {
+  id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+  clienteNome: varchar("cliente_nome", { length: 100 }).notNull(),
+  clienteTelefone: varchar("cliente_telefone", { length: 30 }),
+  dataEntrega: dataHora("data_entrega").notNull(),
+  status: varchar("status", { length: 20 }).$type<StatusPedido>().notNull().default("ABERTO"),
+  valorPago: decimal("valor_pago", 12, 2).notNull().default(0),
+  observacao: varchar("observacao", { length: 255 }),
+  dataCriacao: dataHora("data_criacao").defaultNow(),
+  dataAtualizacao: dataHora("data_atualizacao").defaultNow(),
+});
+
+export const pedidoItem = pgTable("pedido_item", {
+  id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+  pedidoId: integer("pedido_id").notNull(),
+  receitaId: integer("receita_id").notNull(),
+  formaId: integer("forma_id").notNull(),
+  quantidade: integer("quantidade").notNull(),
+  precoUnitario: decimal("preco_unitario", 12, 2).notNull().default(0),
+  ordemProducaoId: integer("ordem_producao_id"),
 });
 
 export const usuario = pgTable("usuario", {

@@ -7,9 +7,10 @@ Sistema web full-stack em **Next.js (App Router) + TypeScript + Tailwind CSS v4 
 1. **Visão Geral (Dashboard)**: valor total em estoque, alertas de reposição (insumos abaixo do mínimo), ordens em aberto e movimentações recentes.
 2. **Insumos & Preços**: cadastro de ingredientes e embalagens por categoria, com **calculadora de preço por embalagem** (ex.: R$ 6,90 / 395 g → R$ 0,0175/g) e saldo em tempo real.
 3. **Receitas & Custos**: fichas técnicas com custo por lote e por ml e **simulador de preço por forma** com base na margem de lucro.
-4. **Produção (PCP)**: ordens de produção com **explosão de materiais (MRP)**, ciclo Planejada → Em Produção → Concluída (com cancelar e reabrir), **baixa automática no estoque** ao concluir e **lista de compras consolidada em CSV** (abre direto no Excel).
-5. **Estoque & Formas**: compras com **custo médio ponderado** (ou último preço), ajustes de entrada/saída, histórico paginado e vínculo de formas (`volume_ml` ↔ embalagem).
-6. **Usuários** (somente administradores): criação de contas, papéis, desativação e redefinição de senha.
+4. **Pedidos**: encomendas de clientes (nome, telefone, data de entrega, itens por receita + forma, valor total, sinal pago e saldo a receber). Selecione pedidos e **gere as ordens de produção** de uma vez: os itens são somados por receita + tamanho e a data sugerida é a véspera da primeira entrega. O status do pedido acompanha as ordens (Aberto → Em produção → Pronto) e depois é marcado como Entregue.
+5. **Produção (PCP)**: ordens de produção com **explosão de materiais (MRP)**, ciclo Planejada → Em Produção → Concluída (com cancelar e reabrir), **baixa automática no estoque** ao concluir e **lista de compras consolidada em CSV** (abre direto no Excel).
+6. **Estoque & Formas**: compras com **custo médio ponderado** (ou último preço), ajustes de entrada/saída, histórico paginado e vínculo de formas (`volume_ml` ↔ embalagem).
+7. **Usuários** (somente administradores): criação de contas, papéis, desativação e redefinição de senha.
 
 A aba aberta fica no endereço (`/?aba=producao`): o F5 mantém a aba e os botões voltar/avançar do navegador funcionam.
 

@@ -18,7 +18,8 @@
 --
 -- GRANT USAGE ON SCHEMA public TO caramelize_app;
 -- GRANT SELECT, INSERT, UPDATE, DELETE
---   ON categoria, insumo, movimento_estoque, receita, forma, receita_item, ordem_producao, usuario
+--   ON categoria, insumo, movimento_estoque, receita, forma, receita_item, ordem_producao, usuario,
+--      pedido, pedido_item
 --   TO caramelize_app;
 -- GRANT SELECT ON schema_migrations TO caramelize_app;
 -- GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO caramelize_app;
@@ -33,4 +34,6 @@
 -- CREATE POLICY caramelize_app_all ON receita_item      TO caramelize_app USING (true) WITH CHECK (true);
 -- CREATE POLICY caramelize_app_all ON ordem_producao    TO caramelize_app USING (true) WITH CHECK (true);
 -- CREATE POLICY caramelize_app_all ON usuario           TO caramelize_app USING (true) WITH CHECK (true);
+-- CREATE POLICY caramelize_app_all ON pedido            TO caramelize_app USING (true) WITH CHECK (true);
+-- CREATE POLICY caramelize_app_all ON pedido_item       TO caramelize_app USING (true) WITH CHECK (true);
 -- CREATE POLICY caramelize_app_leitura ON schema_migrations FOR SELECT TO caramelize_app USING (true);

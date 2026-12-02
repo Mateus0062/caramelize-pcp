@@ -140,6 +140,55 @@ export interface OrdemProducaoComDetalhes extends OrdemProducao {
   estoqueSuficiente: boolean;
 }
 
+export type StatusPedido =
+  | "ABERTO"
+  | "EM_PRODUCAO"
+  | "PRONTO"
+  | "ENTREGUE"
+  | "CANCELADO";
+
+export interface Pedido {
+  id: number;
+  clienteNome: string;
+  clienteTelefone: string | null;
+  /** Data de calendário da entrega (gravada ao meio-dia UTC). */
+  dataEntrega: string;
+  status: StatusPedido;
+  valorPago: number;
+  observacao: string | null;
+  dataCriacao: string;
+  dataAtualizacao: string;
+}
+
+export interface PedidoItem {
+  id: number;
+  pedidoId: number;
+  receitaId: number;
+  formaId: number;
+  quantidade: number;
+  precoUnitario: number;
+  ordemProducaoId: number | null;
+}
+
+export interface PedidoItemComDetalhes extends PedidoItem {
+  receitaNome: string;
+  formaNome: string;
+  volumeMl: number;
+  subtotal: number;
+  ordemStatus: StatusOrdemProducao | null;
+  /** Item ainda sem ordem de produção ativa ou concluída (pode gerar ordem). */
+  aguardandoOrdem: boolean;
+}
+
+export interface PedidoComDetalhes extends Pedido {
+  itens: PedidoItemComDetalhes[];
+  valorTotal: number;
+  saldoReceber: number;
+  totalUnidades: number;
+  /** Algum item já está ligado a uma ordem não cancelada: os itens não podem mais ser editados. */
+  itensTravados: boolean;
+}
+
 export interface DashboardResumo {
   storageMode: "supabase" | "local";
   totalInsumosAtivos: number;
